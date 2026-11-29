@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdlib>
 #include <numeric>
 
 #include "common/alignment.h"
@@ -87,9 +88,13 @@ void UniqueBuffer::Create(vk::BufferCreateInfo& buffer_ci, MemoryType mem_type,
     if (mem_type != MemoryType::Sparse) {
         const VmaAllocationCreateFlags bda_flag =
             with_bda ? VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT : 0;
+        static const bool overcommit = std::getenv("NHLPORT_VRAM_OVERCOMMIT") != nullptr;
+        const VmaAllocationCreateFlags budget_flag =
+            overcommit ? 0
+                       : static_cast<VmaAllocationCreateFlags>(
+                             VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT);
         const VmaAllocationCreateInfo alloc_ci = {
-            .flags =
-                VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT | bda_flag | MemoryUsageVmaFlags(mem_type),
+            .flags = budget_flag | bda_flag | MemoryUsageVmaFlags(mem_type),
             .usage = MemoryUsageVma(mem_type),
             .requiredFlags = 0,
             .preferredFlags = MemoryUsagePreferredVmaFlags(mem_type),
