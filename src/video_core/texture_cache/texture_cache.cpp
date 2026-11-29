@@ -1318,8 +1318,10 @@ void TextureCache::GarbageCollectImages() {
                                 image.info.meta_info.cmask_addr != 0 ||
                                 image.info.meta_info.htile_addr != 0 ||
                                 image.info.meta_info.fmask_addr != 0;
-            constexpr u64 grace_ticks = 2;
-            if (!aggresive || !target || gc_tick - image.tick < grace_ticks) {
+            const bool streamed = image.streamed;
+            const u64 grace_ticks = streamed ? 1 : 2;
+            if (!aggresive || !(target || streamed) ||
+                gc_tick - image.tick < grace_ticks) {
                 // We can't handle non-linear image downloads.
                 return false;
             }
@@ -1366,7 +1368,7 @@ void TextureCache::GarbageCollectImages() {
         total_discarded += discarded;
         if (before / 1024 != total_discarded / 1024) {
             LOG_WARNING(Render,
-                        "Texture cache: discarded {} stale tiled render targets under VRAM "
+                        "Texture cache: discarded {} stale tiled render/streamed images under VRAM "
                         "pressure",
                         total_discarded);
         }
