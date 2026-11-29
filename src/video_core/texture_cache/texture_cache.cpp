@@ -1314,11 +1314,7 @@ void TextureCache::GarbageCollectImages() {
         bool download = image.SafeToDownload();
         const bool tiled = image.info.IsTiled();
         if (tiled && download) {
-            const bool target = image.info.props.is_depth || image.info.props.has_stencil ||
-                                image.info.meta_info.cmask_addr != 0 ||
-                                image.info.meta_info.htile_addr != 0 ||
-                                image.info.meta_info.fmask_addr != 0;
-            if (!aggresive || !target) {
+            if (!aggresive || !image.info.props.is_depth) {
                 // We can't handle non-linear image downloads.
                 return false;
             }
@@ -1365,7 +1361,8 @@ void TextureCache::GarbageCollectImages() {
         total_discarded += discarded;
         if (before / 1024 != total_discarded / 1024) {
             LOG_WARNING(Render,
-                        "Texture cache: discarded {} tiled render targets under VRAM pressure",
+                        "Texture cache: discarded {} tiled depth/stencil images under VRAM "
+                        "pressure",
                         total_discarded);
         }
     }
