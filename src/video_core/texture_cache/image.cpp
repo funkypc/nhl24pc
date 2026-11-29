@@ -120,7 +120,31 @@ void UniqueImage::Create(const vk::ImageCreateInfo& image_ci) {
     VmaAllocationInfo alloc_info{};
     VkResult result = vmaCreateImage(allocator, &image_ci_unsafe, &alloc_ci, &unsafe_image,
                                      &allocation, &alloc_info);
-    ASSERT_MSG(result == VK_SUCCESS, "Failed allocating image with error {}",
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
+        vk::ImageCreateInfo fallback_ci = image_ci;
+        fallback_ci.tiling = vk::ImageTiling::eLinear;
+        fallback_ci.flags = {};
+        const VmaAllocationCreateInfo host_ci = {
+            .flags = 0,
+            .usage = VMA_MEMORY_USAGE_AUTO,
+            .requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+            .preferredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+            .pool = VK_NULL_HANDLE,
+            .pUserData = nullptr,
+        };
+        const VkImageCreateInfo fallback_unsafe = static_cast<VkImageCreateInfo>(fallback_ci);
+        result = vmaCreateImage(allocator, &fallback_unsafe, &host_ci, &unsafe_image, &allocation,
+                                &alloc_info);
+        if (result == VK_SUCCESS) {
+            this->image_ci = fallback_ci;
+            LOG_WARNING(Render_Vulkan,
+                        "Image allocation fell back to linear host-visible memory (format {}, {}x{})",
+                        vk::to_string(fallback_ci.format), fallback_ci.extent.width,
+                        fallback_ci.extent.height);
+        }
+    }
+    ASSERT_MSG(result == VK_SUCCESS, "Failed allocating image (format {}, {}x{}): {}",
+               vk::to_string(image_ci.format), image_ci.extent.width, image_ci.extent.height,
                vk::to_string(vk::Result{result}));
     image = vk::Image{unsafe_image};
     size_bytes = alloc_info.size;
