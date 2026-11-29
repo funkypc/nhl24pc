@@ -1298,23 +1298,29 @@ void TextureCache::GarbageCollectImages() {
     bool aggresive = false;
     u64 ticks_to_destroy = 0;
     size_t num_deletions = 0;
+    size_t discarded = 0;
+    static const bool discard_tiled = std::getenv("NHLPORT_TC_DISCARD_TILED") != nullptr;
 
     const auto configure = [&](bool allow_aggressive) {
         pressured = total_used_memory >= pressure_gc_memory;
         aggresive = allow_aggressive && total_used_memory >= critical_gc_memory;
-        ticks_to_destroy = aggresive ? 80 : pressured ? 48 : 16;
+        ticks_to_destroy = aggresive ? 0 : pressured ? 48 : 16;
         ticks_to_destroy = std::min(ticks_to_destroy, gc_tick);
-        num_deletions = aggresive ? 64 : pressured ? 24 : 10;
+        num_deletions = aggresive ? 128 : pressured ? 32 : 10;
     };
     const auto clean_up = [&](Image& image) {
         if (num_deletions == 0) {
             return true;
         }
-        const bool download = image.SafeToDownload();
+        bool download = image.SafeToDownload();
         const bool tiled = image.info.IsTiled();
         if (tiled && download) {
-            // This is a workaround for now. We can't handle non-linear image downloads.
-            return false;
+            if (!discard_tiled || !aggresive) {
+                // We can't handle non-linear image downloads.
+                return false;
+            }
+            download = false;
+            ++discarded;
         }
         if (download && !pressured) {
             return false;
@@ -1348,6 +1354,17 @@ void TextureCache::GarbageCollectImages() {
         // If we are still over the critical limit, run an aggressive GC
         configure(true);
         image_lru_cache.ForEachItemBelow(gc_tick - ticks_to_destroy, clean_up);
+    }
+
+    if (discarded != 0) {
+        static u64 total_discarded = 0;
+        const u64 before = total_discarded;
+        total_discarded += discarded;
+        if (before / 4096 != total_discarded / 4096) {
+            LOG_WARNING(Render,
+                        "Texture cache: discarded {} tiled GPU-modified images under VRAM pressure",
+                        total_discarded);
+        }
     }
 }
 
