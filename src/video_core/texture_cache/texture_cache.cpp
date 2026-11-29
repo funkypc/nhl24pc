@@ -1318,7 +1318,7 @@ void TextureCache::GarbageCollectImages() {
                                 image.info.meta_info.cmask_addr != 0 ||
                                 image.info.meta_info.htile_addr != 0 ||
                                 image.info.meta_info.fmask_addr != 0;
-            constexpr u64 grace_ticks = 8;
+            constexpr u64 grace_ticks = 2;
             if (!aggresive || !target || gc_tick - image.tick < grace_ticks) {
                 // We can't handle non-linear image downloads.
                 return false;
