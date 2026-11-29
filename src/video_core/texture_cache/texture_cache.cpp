@@ -1298,6 +1298,7 @@ void TextureCache::GarbageCollectImages() {
     bool aggresive = false;
     u64 ticks_to_destroy = 0;
     size_t num_deletions = 0;
+    size_t discarded = 0;
 
     const auto configure = [&](bool allow_aggressive) {
         pressured = total_used_memory >= pressure_gc_memory;
@@ -1310,11 +1311,15 @@ void TextureCache::GarbageCollectImages() {
         if (num_deletions == 0) {
             return true;
         }
-        const bool download = image.SafeToDownload();
+        bool download = image.SafeToDownload();
         const bool tiled = image.info.IsTiled();
         if (tiled && download) {
-            // This is a workaround for now. We can't handle non-linear image downloads.
-            return false;
+            if (!aggresive || !image.info.props.is_depth) {
+                // We can't handle non-linear image downloads.
+                return false;
+            }
+            download = false;
+            ++discarded;
         }
         if (download && !pressured) {
             return false;
@@ -1348,6 +1353,18 @@ void TextureCache::GarbageCollectImages() {
         // If we are still over the critical limit, run an aggressive GC
         configure(true);
         image_lru_cache.ForEachItemBelow(gc_tick - ticks_to_destroy, clean_up);
+    }
+
+    if (discarded != 0) {
+        static u64 total_discarded = 0;
+        const u64 before = total_discarded;
+        total_discarded += discarded;
+        if (before / 1024 != total_discarded / 1024) {
+            LOG_WARNING(Render,
+                        "Texture cache: discarded {} tiled depth/stencil images under VRAM "
+                        "pressure",
+                        total_discarded);
+        }
     }
 }
 
