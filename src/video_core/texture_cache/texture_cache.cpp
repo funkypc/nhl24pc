@@ -1302,9 +1302,9 @@ void TextureCache::GarbageCollectImages() {
     const auto configure = [&](bool allow_aggressive) {
         pressured = total_used_memory >= pressure_gc_memory;
         aggresive = allow_aggressive && total_used_memory >= critical_gc_memory;
-        ticks_to_destroy = aggresive ? 80 : pressured ? 48 : 16;
+        ticks_to_destroy = aggresive ? 0 : pressured ? 48 : 16;
         ticks_to_destroy = std::min(ticks_to_destroy, gc_tick);
-        num_deletions = aggresive ? 64 : pressured ? 24 : 10;
+        num_deletions = aggresive ? 128 : pressured ? 32 : 10;
     };
     const auto clean_up = [&](Image& image) {
         if (num_deletions == 0) {
