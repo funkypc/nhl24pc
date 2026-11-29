@@ -3,6 +3,8 @@
 
 #include <cstdlib>
 #include <memory>
+#include <mutex>
+#include <unordered_map>
 #include "common/assert.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -116,9 +118,47 @@ void UniqueImage::Create(const vk::ImageCreateInfo& image_ci) {
     };
 
     const VkImageCreateInfo image_ci_unsafe = static_cast<VkImageCreateInfo>(image_ci);
+    VmaAllocationCreateInfo image_alloc_ci = alloc_ci;
+    if (overallocation) {
+        static const VkDeviceMemoryOverallocationCreateInfoAMD overallocation_ci{
+            .sType = VK_STRUCTURE_TYPE_DEVICE_MEMORY_OVERALLOCATION_CREATE_INFO_AMD,
+            .pNext = nullptr,
+            .overallocationBehavior = VK_MEMORY_OVERALLOCATION_BEHAVIOR_ALLOWED_AMD,
+        };
+        static std::mutex pool_mutex;
+        static std::unordered_map<VmaAllocator, std::unordered_map<u32, VmaPool>> pools;
+
+        u32 memory_type_index{};
+        VmaAllocationCreateInfo probe = alloc_ci;
+        probe.pool = VK_NULL_HANDLE;
+        if (vmaFindMemoryTypeIndexForImageInfo(allocator, &image_ci_unsafe, &probe,
+                                               &memory_type_index) == VK_SUCCESS) {
+            std::scoped_lock lock{pool_mutex};
+            auto& by_type = pools[allocator];
+            auto it = by_type.find(memory_type_index);
+            if (it == by_type.end()) {
+                VmaPoolCreateInfo pool_ci{};
+                pool_ci.memoryTypeIndex = memory_type_index;
+                pool_ci.blockSize = 64 * 1024 * 1024;
+                pool_ci.pMemoryAllocateNext =
+                    const_cast<VkDeviceMemoryOverallocationCreateInfoAMD*>(&overallocation_ci);
+                VmaPool new_pool{};
+                if (vmaCreatePool(allocator, &pool_ci, &new_pool) == VK_SUCCESS) {
+                    it = by_type.emplace(memory_type_index, new_pool).first;
+                }
+            }
+            if (it != by_type.end()) {
+                image_alloc_ci.pool = it->second;
+                image_alloc_ci.flags = 0;
+                image_alloc_ci.usage = VMA_MEMORY_USAGE_UNKNOWN;
+                image_alloc_ci.requiredFlags = 0;
+                image_alloc_ci.preferredFlags = 0;
+            }
+        }
+    }
     VkImage unsafe_image{};
     VmaAllocationInfo alloc_info{};
-    VkResult result = vmaCreateImage(allocator, &image_ci_unsafe, &alloc_ci, &unsafe_image,
+    VkResult result = vmaCreateImage(allocator, &image_ci_unsafe, &image_alloc_ci, &unsafe_image,
                                      &allocation, &alloc_info);
     ASSERT_MSG(result == VK_SUCCESS, "Failed allocating image with error {}",
                vk::to_string(vk::Result{result}));
@@ -194,7 +234,9 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
 
     backing = &backing_images.emplace_back();
     backing->num_samples = info.num_samples;
-    backing->image = UniqueImage{instance.GetDevice(), instance.GetAllocator()};
+    backing->image =
+        UniqueImage{instance.GetDevice(), instance.GetAllocator(),
+                    instance.IsMemoryOverallocationSupported()};
     backing->image.Create(image_ci);
 
     Vulkan::SetObjectName(instance.GetDevice(), GetImage(),
